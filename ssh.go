@@ -3,14 +3,17 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
+	"golang.org/x/crypto/ssh/knownhosts"
 )
 
 type sshClient struct {
@@ -36,8 +39,63 @@ func parseSSHAddr(addr string) (user, hostport string) {
 	return user, host
 }
 
+// noKey matches no host key. The known hosts check answers it with the keys
+// that the file has for a server.
+type noKey struct{}
+
+func (noKey) Type() string                        { return "" }
+func (noKey) Marshal() []byte                     { return nil }
+func (noKey) Verify([]byte, *ssh.Signature) error { return errors.New("no key") }
+
+// hostKeyCheck returns a check of a server's host key against the known
+// hosts file, and the key algorithms to ask the server for. A server has
+// keys of several types, and the file can have only one of them.
+func hostKeyCheck(knownHostsPath, hostport string) (ssh.HostKeyCallback, []string, error) {
+	check, err := knownhosts.New(knownHostsPath)
+	if err != nil {
+		return nil, nil, fmt.Errorf("reading known hosts: %w", err)
+	}
+	host, _, _ := net.SplitHostPort(hostport)
+
+	var known *knownhosts.KeyError
+	if err := check(hostport, &net.TCPAddr{}, noKey{}); !errors.As(err, &known) {
+		return nil, nil, err
+	}
+	if len(known.Want) == 0 {
+		return nil, nil, fmt.Errorf("the host key of %s is not in %s: connect with ssh once and check the key", host, knownHostsPath)
+	}
+
+	var algorithms []string
+	for _, k := range known.Want {
+		if t := k.Key.Type(); t == ssh.KeyAlgoRSA {
+			algorithms = append(algorithms, ssh.KeyAlgoRSASHA512, ssh.KeyAlgoRSASHA256, ssh.KeyAlgoRSA)
+		} else {
+			algorithms = append(algorithms, t)
+		}
+	}
+
+	return func(hostname string, remote net.Addr, key ssh.PublicKey) error {
+		var keyErr *knownhosts.KeyError
+		if err := check(hostname, remote, key); errors.As(err, &keyErr) {
+			return fmt.Errorf("the host key of %s changed: if the server is new, remove the old key with `ssh-keygen -R %s` and connect with ssh once", host, host)
+		} else if err != nil {
+			return err
+		}
+		return nil
+	}, algorithms, nil
+}
+
 func sshDial(addr string) (*sshClient, error) {
 	user, hostport := parseSSHAddr(addr)
+
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, err
+	}
+	check, algorithms, err := hostKeyCheck(filepath.Join(home, ".ssh", "known_hosts"), hostport)
+	if err != nil {
+		return nil, err
+	}
 
 	sock := os.Getenv("SSH_AUTH_SOCK")
 	if sock == "" {
@@ -55,7 +113,8 @@ func sshDial(addr string) (*sshClient, error) {
 		Auth: []ssh.AuthMethod{
 			ssh.PublicKeysCallback(agent.NewClient(agentConn).Signers),
 		},
-		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
+		HostKeyCallback:   check,
+		HostKeyAlgorithms: algorithms,
 	}
 
 	client, err := ssh.Dial("tcp", hostport, config)
