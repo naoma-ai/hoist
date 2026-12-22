@@ -76,7 +76,7 @@ func TestBuildDeployEvent(t *testing.T) {
 		errors: map[string]error{"frontend": errCancelled},
 	}
 
-	event := buildDeployEvent("myapp", "prod", services, tags, previousTags, result, 3*time.Second, false)
+	event := buildDeployEvent("myapp", "prod", services, tags, previousTags, result, 3*time.Second, false, "dev@example.com")
 
 	if event.Project != "myapp" {
 		t.Errorf("expected project myapp, got %s", event.Project)
@@ -92,6 +92,9 @@ func TestBuildDeployEvent(t *testing.T) {
 	}
 	if event.IsRollback {
 		t.Error("expected is_rollback=false")
+	}
+	if event.Email != "dev@example.com" {
+		t.Errorf("expected email dev@example.com, got %s", event.Email)
 	}
 
 	if len(event.Services) != 2 {
@@ -119,12 +122,25 @@ func TestBuildDeployEvent(t *testing.T) {
 }
 
 func TestBuildDeployEventRollback(t *testing.T) {
-	event := buildDeployEvent("myapp", "prod", []string{"backend"}, map[string]string{"backend": "old-tag"}, map[string]string{"backend": "new-tag"}, deployResult{}, time.Second, true)
+	event := buildDeployEvent("myapp", "prod", []string{"backend"}, map[string]string{"backend": "old-tag"}, map[string]string{"backend": "new-tag"}, deployResult{}, time.Second, true, "")
 
 	if !event.IsRollback {
 		t.Error("expected is_rollback=true")
 	}
 	if event.Result != "success" {
 		t.Errorf("expected result success, got %s", event.Result)
+	}
+}
+
+func TestSSOEmail(t *testing.T) {
+	cases := map[string]string{
+		"arn:aws:sts::123456789012:assumed-role/AWSReservedSSO_DeveloperAccess_dcf401d5cc219bf8/dev@example.com": "dev@example.com",
+		"arn:aws:iam::123456789012:user/deploy-bot":                                                              "",
+		"arn:aws:sts::123456789012:assumed-role/ci-role/session-1":                                               "",
+	}
+	for arn, want := range cases {
+		if got := ssoEmail(arn); got != want {
+			t.Errorf("ssoEmail(%q) = %q, want %q", arn, got, want)
+		}
 	}
 }

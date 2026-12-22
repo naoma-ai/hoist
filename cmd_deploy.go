@@ -4,10 +4,12 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/cloudfront"
 	"github.com/aws/aws-sdk-go-v2/service/ecr"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/aws-sdk-go-v2/service/sts"
 	"github.com/spf13/cobra"
 )
 
@@ -57,6 +59,10 @@ func newProviders(ctx context.Context, cfg config) (providers, error) {
 	s3Client := s3.NewFromConfig(awsCfg)
 	ecrClient := ecr.NewFromConfig(awsCfg)
 	cfClient := cloudfront.NewFromConfig(awsCfg)
+	identity, err := sts.NewFromConfig(awsCfg).GetCallerIdentity(ctx, &sts.GetCallerIdentityInput{})
+	if err != nil {
+		return providers{}, fmt.Errorf("getting AWS identity: %w", err)
+	}
 
 	builds := make(map[string]buildsProvider, len(cfg.Services))
 	for name, svc := range cfg.Services {
@@ -74,6 +80,7 @@ func newProviders(ctx context.Context, cfg config) (providers, error) {
 	dial := func(addr string) (sshRunner, error) { return sshDial(addr) }
 
 	return providers{
+		email:  ssoEmail(aws.ToString(identity.Arn)),
 		builds: builds,
 		deployers: map[string]deployer{
 			"server":  &serverDeployer{cfg: cfg, dial: dial},
