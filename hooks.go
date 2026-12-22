@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -14,6 +15,7 @@ type deployEvent struct {
 	Project    string         `json:"project"`
 	Env        string         `json:"env"`
 	User       string         `json:"user"`
+	Email      string         `json:"email,omitempty"`
 	Services   []serviceEvent `json:"services"`
 	Result     string         `json:"result"`
 	IsRollback bool           `json:"is_rollback"`
@@ -29,7 +31,7 @@ type serviceEvent struct {
 	Error  string `json:"error,omitempty"`
 }
 
-func buildDeployEvent(project, env string, services []string, tags, previousTags map[string]string, result deployResult, duration time.Duration, isRollback bool) deployEvent {
+func buildDeployEvent(project, env string, services []string, tags, previousTags map[string]string, result deployResult, duration time.Duration, isRollback bool, email string) deployEvent {
 	var events []serviceEvent
 	for _, svc := range services {
 		se := serviceEvent{
@@ -54,6 +56,7 @@ func buildDeployEvent(project, env string, services []string, tags, previousTags
 		Project:    project,
 		Env:        env,
 		User:       os.Getenv("USER"),
+		Email:      email,
 		Services:   events,
 		Result:     overallResult,
 		IsRollback: isRollback,
@@ -89,4 +92,14 @@ func firePostDeployHook(url string, event deployEvent) {
 	if resp.StatusCode >= 400 {
 		fmt.Fprintf(os.Stderr, "hook: unexpected status %d\n", resp.StatusCode)
 	}
+}
+
+// ssoEmail returns the email of an IAM Identity Center user. Its role
+// session name is the user's email.
+func ssoEmail(arn string) string {
+	role, session, ok := strings.Cut(arn, ":assumed-role/AWSReservedSSO_")
+	if !ok || role == "" {
+		return ""
+	}
+	return session[strings.LastIndex(session, "/")+1:]
 }

@@ -65,6 +65,7 @@ type providers struct {
 	deployers map[string]deployer
 	history   map[string]historyProvider
 	logs      map[string]logsProvider
+	email     string
 	dial      func(addr string) (sshRunner, error)
 }
 
@@ -290,7 +291,7 @@ func deployAllWithLog(ctx context.Context, cfg config, p providers, services []s
 	if len(result.failed) == 0 {
 		fmt.Fprintln(w, "Deploy complete!")
 		if cfg.Hooks.PostDeploy != "" {
-			event := buildDeployEvent(cfg.Project, env, services, tags, previousTags, result, duration, false)
+			event := buildDeployEvent(cfg.Project, env, services, tags, previousTags, result, duration, false, p.email)
 			firePostDeployHook(cfg.Hooks.PostDeploy, event)
 		}
 		return nil
@@ -304,7 +305,7 @@ func deployAllWithLog(ctx context.Context, cfg config, p providers, services []s
 	fmt.Fprintln(w)
 
 	if cfg.Hooks.PostDeploy != "" {
-		event := buildDeployEvent(cfg.Project, env, services, tags, previousTags, result, duration, false)
+		event := buildDeployEvent(cfg.Project, env, services, tags, previousTags, result, duration, false, p.email)
 		firePostDeployHook(cfg.Hooks.PostDeploy, event)
 	}
 
@@ -351,7 +352,7 @@ func deployAllWithLog(ctx context.Context, cfg config, p providers, services []s
 
 	if cfg.Hooks.PostDeploy != "" {
 		rbDuration := time.Since(rbStart)
-		event := buildDeployEvent(cfg.Project, env, rollbackTargets, rollbackTags, tags, rbResult, rbDuration, true)
+		event := buildDeployEvent(cfg.Project, env, rollbackTargets, rollbackTags, tags, rbResult, rbDuration, true, p.email)
 		firePostDeployHook(cfg.Hooks.PostDeploy, event)
 	}
 
